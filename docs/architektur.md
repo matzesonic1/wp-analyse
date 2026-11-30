@@ -66,16 +66,22 @@ aus. Er installiert das Projekt samt Entwicklungsabhängigkeiten mit
 Prüfungen entsprechen den CI-Kommandos; nach der Installation sind sie mit `ruff check .`
 und `pytest` ausführbar.
 
-Der Workflow [`build-app.yaml`](../.github/workflows/build-app.yaml) bleibt getrennt und
-baut beziehungsweise veröffentlicht das Home-Assistant-Image. Weder der Qualitätsworkflow
-noch der Image-Build benötigen für diese Prüfungen Live-Zugangsdaten oder Zugriffe auf
-Wärmepumpen und Home Assistant. Tests mit Fakes und synthetischen Daten belegen keine reale
-Geräteverbindung; Live- und Deployment-Prüfungen bleiben manuell.
+Der Workflow [`quality-checks.yaml`](../.github/workflows/quality-checks.yaml) ist auch als
+wiederverwendbarer Workflow verfügbar. [`build-app.yaml`](../.github/workflows/build-app.yaml)
+ruft ihn als abhängigen Job auf; Image-Build und Multi-Arch-Manifest warten auf erfolgreiche
+Ruff- und pytest-Prüfungen. Das gilt für Pushes auf `main` und manuelle Build-Aufrufe; bei
+Pull Requests bleibt der Image-Build ein nicht veröffentlichender Testlauf.
+
+Die Workflows benötigen für Qualitätschecks und Image-Build keine Wärmepumpen- oder
+Home-Assistant-Zugangsdaten. Tests mit Fakes und synthetischen Daten belegen keine reale
+Geräteverbindung; Installation und Betrieb der App auf Home Assistant müssen weiterhin
+separat geprüft werden.
 
 Damit die Qualitätschecks ein Merge-Gate sind, muss die Repository-Administration den
 Statuscheck des Jobs in den Branch-Protection- beziehungsweise Ruleset-Einstellungen für
-`main` als erforderlich aktivieren. Ein erfolgreicher Image-Build allein weist nicht nach,
-dass Ruff und pytest erfolgreich waren.
+`main` als erforderlich aktivieren. Der Image-Publish ist durch die Workflow-Abhängigkeit ebenfalls
+an erfolgreiche Tests und Lint-Prüfungen gebunden; der Statuscheck vor Merge bleibt eine
+separate Repository-Einstellung.
 
 ## Live-Datenfluss
 ```
@@ -215,7 +221,6 @@ zugeordnet.
 
 Der aktuelle `SQLiteSpeicher` verwendet das relationale Zielschema und migriert das frühere
 `messwerte(zeit_ns, daten)`-Format beim Öffnen unter der Standard-Anlagen-ID. Diese Migration
-ist im Code implementiert; ein Migrationstest mit synthetischen Testdaten ist vorhanden,
-wurde hier mangels pytest in der Projektumgebung aber nicht ausgeführt. Die am 07.11.2026 vorhandene `data/wp.sqlite` liegt
-jedoch noch im alten Format; sie wurde nicht migriert. Vor ihrer ersten Öffnung mit dem
-aktuellen Speicher ist eine Sicherung erforderlich.
+ist im Code implementiert und mit synthetischen Testdaten geprüft. Die am 07.11.2026
+vorhandene `data/wp.sqlite` liegt jedoch noch im alten Format; sie wurde nicht migriert.
+Vor ihrer ersten Öffnung mit dem aktuellen Speicher ist eine Sicherung erforderlich.

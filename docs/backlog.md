@@ -18,18 +18,19 @@ Regler-/Home-Assistant-Zugriffe und App-Deployment sind damit nicht nachgewiesen
 | 6 | Alarm-Grundgerüst mit Telegram/ntfy | alarm | B | – | **fertig** – `AlarmManager` und getesteter ntfy-Melder erfüllen das „und/oder“ im Issue; Telegram ist nicht implementiert. Die Alarmierung ist noch nicht mit einem gestarteten Gesamtprozess verdrahtet, Alarmzustand bleibt im Prozessspeicher. |
 | 7 | SQLite-Speicher | datensammler | B | 2 | **fertig** – Speicher-API und Persistenztests vorhanden; der aktuelle Live-Datenbestand ist davon getrennt und hat noch das alte Schema (siehe Live-Verifikation unten). |
 | 8 | Tagesbericht | analyst | – | 1, 3, 4 | **fertig** – Berichtsgenerator und Tests vorhanden; Datenqualität und Abdeckung begrenzen die Aussage des Berichts. |
-| 9 | Dauerbetrieb (Scheduler: sammeln → analysieren → melden) | architekt → alle | – | 6, 7 | **teilweise** – Funktionen 9a–9c sind vorhanden; integrierter `wpanalyse.run`-Scheduler (9d) fehlt. `monitor`/`ha_monitor` pollen und speichern, führen aber nicht den vollständigen Ablauf aus. |
+| 9 | Dauerbetrieb (Scheduler: sammeln → analysieren → melden) | architekt → alle | – | 6, 7 | **fertig** – Funktionen 9a–9c sind durch den integrierten `wpanalyse.run`-Scheduler (9d) verbunden; Tests decken Intervalle, UTC-Tagesbericht, Fehlerweitergabe und geordnetes Beenden ab. |
 | 9a | Sammeln und Speichern orchestrieren | datensammler | D | 2, 7 | **fertig** – `erfassung.py`, `tests/test_erfassung.py`; keine eigene Zeitplanung (wie vorgesehen). |
 | 9b | Regelprüfung und Alarmierung orchestrieren | alarm | D | 1, 3, 4, 6, 7 | **fertig** – `monitoring.py`, `tests/test_monitoring.py`; wird noch nicht durch einen Gesamt-Scheduler regelmäßig gestartet. |
 | 9c | Tagesbericht aus dem Speicher erzeugen | analyst | D | 7, 8 | **fertig** – `tageslauf.py`, `tests/test_tageslauf.py`; wird noch nicht durch einen Gesamt-Scheduler täglich gestartet. |
-| 9d | CLI und Scheduler integrieren | architekt | – | 9a, 9b, 9c | **offen** – `src/wpanalyse/run.py` und `tests/test_run.py` sind nicht vorhanden; kein integrierter Scheduler für 9a–9c. |
+| 9d | CLI und Scheduler integrieren | architekt | – | 9a, 9b, 9c | **fertig** – `src/wpanalyse/run.py` verbindet die Teilfunktionen; `tests/test_run.py` prüft Zeitplanung, Fehlerweitergabe und CLI-Beenden. |
 | 10 | Dashboard (Streamlit) | analyst | – | 7 | **fertig** – Dashboard-Code und Hilfsfunktionstests vorhanden; Live-Reglerzugriff mit Streamlit am 07.11.2026 erfolgreich geprüft. Dauerbetrieb ist nicht validiert. |
 | 11 | Luxtronik-CSV: Feldinventur und fokussierter Import | datensammler | – | – | **teilweise** – generischer `CsvAdapter` existiert; die geforderte `mappe_luxtronik_csv`-Feldzuordnung (inkl. namenloser Zeitspalte) und CSV-spezifische Tests fehlen. |
-| 12 | SQLite-Kernschema für Anlagen und Messwerte | datensammler | – | bestehender SQLite-Speicher | **fertig im Code** – Zieltabellen und Migration in `speicher/sqlite.py`; ein Migrationstest ist in `tests/test_sqlite_speicher.py` vorhanden, aber pytest wurde hier nicht ausgeführt (in der Projektumgebung nicht verfügbar). Die vorhandene `data/wp.sqlite` ist noch nicht migriert; vor dem ersten Öffnen mit dem aktuellen Speicher sichern. |
-| 13 | Raumtemperaturen relational speichern | datensammler | – | 12 | **teilweise** – relationale Raumwerte und Tests vorhanden; umgesetzt über `speichern`/`lese_raum_messwerte` statt der im Issue benannten Methoden `speichere_raeume`/`lese_raeume`; Live-DB noch im Altschema. |
-| 14 | Störungs- und Wartungsereignisse speichern | datensammler | – | 13 | **teilweise** – Speicherung, Bereichsabfragen und Tests vorhanden; die Methoden heißen `speichern_stoerung`/`speichern_wartung_reparatur` statt der im Issue benannten Schnittstellen. Tatsächliche Ereignisdaten und Live-Migration sind nicht nachgewiesen. |
-| 15 | CI-Qualitätschecks für Python | tester | – | – | **offen** – Ruff und pytest sollen als PR-/Main-Checks laufen; der bestehende Home-Assistant-Image-Build bleibt getrennt. |
-| 16 | Test- und CI-Dokumentation vervollständigen | architekt | – | 15 | **offen** – nach Umsetzung von Issue 15 aktive Workflows, Statusprüfungen und lokale Testbefehle dokumentieren. |
+| 12 | SQLite-Kernschema für Anlagen und Messwerte | datensammler | – | bestehender SQLite-Speicher | **fertig im Code und getestet** – Zielschema, Migration, UTC-/Zeitraumsemantik, typisierte Felder und Mehranlagenbetrieb sind durch `tests/test_sqlite_speicher.py` abgedeckt. Die vorhandene `data/wp.sqlite` ist noch nicht migriert; vor dem ersten Öffnen mit dem aktuellen Speicher sichern. |
+| 13 | Raumtemperaturen relational speichern | datensammler | – | 12 | **fertig im Code und getestet** – `speichere_raeume` und `lese_raeume` speichern Raumwerte relational; Tests decken mehrere Räume, wechselnde Sollwerte, fehlende Werte, UTC, Anlagenisolation und den kompatiblen DataFrame-Pfad ab. Die Live-DB bleibt separat im Altschema. |
+| 14 | Störungs- und Wartungsereignisse speichern | datensammler | – | 13 | **fertig im Code und getestet** – Kurzformen `speichere_stoerung`/`speichere_wartung`, Bereichsabfragen, Rohwert-Rundlauf, optionale Felder und anlagengebundene idempotente IDs sind getestet; reale Ereignisdaten sind nicht nachgewiesen. |
+| 15 | CI-Qualitätschecks für Python | tester | – | – | **fertig im Code** – `quality-checks.yaml` führt Ruff und pytest bei PRs und Pushes auf `main` mit Python 3.11 aus; erforderliche Branch-Protection bleibt Repository-Einstellung. |
+| 16 | Test- und CI-Dokumentation vervollständigen | architekt | – | 15 | **fertig** – Testebenen, lokale Befehle, aktive Workflow-Trigger, erforderlicher Statuscheck und Grenzen zu Live-/Deployment-Prüfungen sind in Architektur und README dokumentiert. |
+| 17 | Qualitätschecks als Release-Gate für das Home-Assistant-Image | tester | – | 15, 16 | **fertig im Code** – `build-app.yaml` ruft den wiederverwendbaren Qualitätsworkflow auf; Build und Manifest hängen von grünen Checks ab. GitHub-seitige Ausführung und Branch-Protection sind hier nicht verifiziert. |
 
 #### Zusammenspiel der Teilbereiche
 
@@ -72,10 +73,10 @@ flowchart LR
     db -->|liest Tageswerte| report
     capture -->|schreibt Messwerte| db
 
-    scheduler[9d CLI / Scheduler offen]
-    scheduler -.-> capture
-    scheduler -.-> check
-    scheduler -.-> report
+    scheduler[9d CLI / Scheduler]
+    scheduler --> capture
+    scheduler --> check
+    scheduler --> report
 ```
 
 #### Live-Verifikation (07.11.2026)
@@ -85,10 +86,9 @@ integrity_check` ergibt `ok`, und es gibt 5 Abstände von mehr als 90 Sekunden. 
 Live-Reglerzugriff über das Streamlit-Dashboard wurde am 07.11.2026 erfolgreich getestet;
 ein durchgehender oder längerfristiger Dauerbetrieb ist damit nicht validiert. Die Datei
 enthält weiterhin ausschließlich das alte Schema `messwerte(zeit_ns, daten)` und
-`metadaten`; die neuen Tabellen `anlage` und `messwert` fehlen. Die Migration ist zwar
-im aktuellen SQLite-Speichercode implementiert; ein Test mit einer synthetischen
-Testdatenbank ist vorhanden, wurde hier mangels pytest in der Projektumgebung aber nicht
-ausgeführt. An dieser Live-Datei ist die Migration noch nicht erfolgt. **Vor jedem Öffnen mit dem
+`metadaten`; die neuen Tabellen `anlage` und `messwert` fehlen. Die Migration ist im
+aktuellen SQLite-Speichercode implementiert und mit synthetischen Testdaten geprüft.
+An dieser Live-Datei ist die Migration noch nicht erfolgt. **Vor jedem Öffnen mit dem
 aktuellen `SQLiteSpeicher` unbedingt eine Sicherungskopie erstellen**, da dessen
 Initialisierung die Migration automatisch ausführt. Diese Prüfung belegt weder
 ununterbrochenen Betrieb noch die Verfügbarkeit einer externen Quelle oder Betriebsreife.
@@ -260,3 +260,16 @@ ununterbrochenen Betrieb noch die Verfügbarkeit einer externen Quelle oder Betr
 - Erklärt, welche Statusprüfung vor Merge erforderlich ist und dass der Image-Build kein Ersatz für Test-/Lint-Ergebnisse ist.
 - Trennt umgesetzte Prüfungen klar von manuellen Live-/Deployment-Prüfungen und entfernt veraltete Aussagen über den Workflow-Status.
 **Testidee:** Dokumentierte Befehle mit `pyproject.toml` und Workflow vergleichen; Pfade und Workflow-Namen gegen die tatsächlich vorhandenen Dateien prüfen.
+
+### Issue 17 – Qualitätschecks als Release-Gate für das Home-Assistant-Image
+**Ziel:** Sicherstellen, dass ein fehlerhafter Python-Stand kein versioniertes oder `latest`-Image veröffentlicht.
+**Agent:** tester
+**Betroffene Dateien:** `.github/workflows/quality-checks.yaml`, `.github/workflows/build-app.yaml`, `docs/architektur.md`.
+**Schnittstelle:** GitHub-Actions-Jobabhängigkeiten; keine Python-Schnittstelle.
+**Abhängigkeit:** Issue 15, 16.
+**Akzeptanzkriterien:**
+- Der Home-Assistant-Image-Build verwendet dieselben Ruff- und pytest-Prüfungen wie der bestehende Qualitätsworkflow, ohne dauerhaft duplizierte Befehle.
+- Jeder Trigger, der ein Image publizieren kann (Push auf `main` und manueller Start), wartet auf erfolgreiche Qualitätschecks, bevor Image-Tags oder Multi-Arch-Manifest veröffentlicht werden.
+- Pull Requests behalten die bestehenden Qualitätschecks; der erforderliche Statuscheck für `main` bleibt zusätzlich in Repository-Branch-Protection/Rulesets zu aktivieren.
+- Die Architektur-Dokumentation beschreibt die tatsächliche Abhängigkeit und grenzt sie von manuellen Live-/Deployment-Prüfungen ab.
+**Testidee:** In einem Test-Branch einen Ruff-Fehler und separat einen fehlschlagenden Test einführen; jeweils verifizieren, dass die Publish-Jobs übersprungen werden. Keine fehlerhaften Änderungen auf `main` veröffentlichen.

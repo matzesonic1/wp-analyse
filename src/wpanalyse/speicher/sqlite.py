@@ -4,6 +4,7 @@ import json
 import math
 import re
 import sqlite3
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Self
@@ -53,9 +54,11 @@ class SQLiteSpeicher:
             Path(pfad).parent.mkdir(parents=True, exist_ok=True)
         self.anlage_id = anlage_id
         self._verbindung = sqlite3.connect(pfad)
-        self._verbindung.execute("PRAGMA foreign_keys = ON")
         try:
-            self._verbindung.execute("BEGIN")
+            self._verbindung.execute("PRAGMA foreign_keys = ON")
+            # Vor Schema-Lesezugriffen die Schreibsperre anfordern: Ein späteres
+            # Upgrade einer Lesetransaktion kann trotz Busy-Timeout sofort scheitern.
+            self._verbindung.execute("BEGIN IMMEDIATE")
             self._initialisiere_schema()
             self._migriere_altes_schema()
             self._verbindung.execute(
@@ -163,6 +166,22 @@ class SQLiteSpeicher:
         Naive Zeitstempel werden als UTC interpretiert. ``raum_soll_c`` ist
         optional und ordnet Raumname einem dokumentierten Sollwert in °C zu.
         """
+        self._speichern(df, raum_soll_c, nur_raeume=False)
+
+    def speichere_raeume(
+        self, df: pd.DataFrame, sollwerte_c: Mapping[str, float] | None = None
+    ) -> None:
+        """Schreibt nur Raumspalten und erhält andere Messwerte und Räume.
+
+        Für jeden angegebenen Raum und Zeitpunkt ersetzt der übergebene Sollwert
+        den bisherigen; fehlt er in ``sollwerte_c``, wird NULL gespeichert.
+        """
+        self._speichern(df, sollwerte_c, nur_raeume=True)
+
+    def _speichern(
+        self, df: pd.DataFrame, raum_soll_c: Mapping[str, float] | None, *, nur_raeume: bool
+    ) -> None:
+        """Validiert und speichert Messungen oder ausschließlich ihre Raumspalten."""
         if not isinstance(df.index, pd.DatetimeIndex):
             raise TypeError("Der DataFrame benötigt einen DatetimeIndex.")
         if df.index.hasnans:
@@ -177,23 +196,32 @@ class SQLiteSpeicher:
             zeitindex = zeitindex.tz_convert("UTC")
         zeiten_ns = zeitindex.as_unit("ns").asi8
         spalten = list(df.columns)
+        if nur_raeume:
+            spalten = [spalte for spalte in spalten if _RAUM_SPALTE.fullmatch(spalte)]
+            if not spalten:
+                return
         raum_soll_c = raum_soll_c or {}
 
         with self._verbindung:
+            # Metadaten lesen und aktualisieren gehört in dieselbe Schreibtransaktion.
+            self._verbindung.execute("BEGIN IMMEDIATE")
             self._speichere_spalten(spalten)
             for zeit_ns, (_, zeile) in zip(zeiten_ns, df.iterrows(), strict=True):
                 self._speichere_zeile(
                     int(zeit_ns),
                     {spalte: _json_wert(zeile[spalte]) for spalte in spalten},
                     raum_soll_c,
+                    nur_raeume=nur_raeume,
                 )
 
     def _speichere_zeile(
         self,
         zeit_ns: int,
         datensatz: dict[str, object],
-        raum_soll_c: dict[str, float] | None,
+        raum_soll_c: Mapping[str, float] | None,
         anlage_id: str | None = None,
+        *,
+        nur_raeume: bool = False,
     ) -> None:
         """Schreibt eine einzelne Messung und ihre Raumwerte."""
         anlage_id = anlage_id or self.anlage_id
@@ -220,19 +248,28 @@ class SQLiteSpeicher:
         aktualisierung = ", ".join(
             f'"{feld}" = excluded."{feld}"' for feld in (*_FELD_TYPEN, "rohfelder_json")
         )
-        self._verbindung.execute(
-            f"INSERT INTO messwert ({', '.join(felder)}) VALUES ({placeholders}) "
-            f"ON CONFLICT(anlage_id, zeit_ns) DO UPDATE SET {aktualisierung}",
-            werte,
-        )
-        self._verbindung.execute(
-            "DELETE FROM raum_messwert WHERE anlage_id = ? AND zeit_ns = ?",
-            (anlage_id, zeit_ns),
-        )
+        if nur_raeume:
+            self._verbindung.execute(
+                "INSERT INTO messwert (anlage_id, zeit_ns) VALUES (?, ?) "
+                "ON CONFLICT(anlage_id, zeit_ns) DO NOTHING",
+                (anlage_id, zeit_ns),
+            )
+        else:
+            self._verbindung.execute(
+                f"INSERT INTO messwert ({', '.join(felder)}) VALUES ({placeholders}) "
+                f"ON CONFLICT(anlage_id, zeit_ns) DO UPDATE SET {aktualisierung}",
+                werte,
+            )
+            self._verbindung.execute(
+                "DELETE FROM raum_messwert WHERE anlage_id = ? AND zeit_ns = ?",
+                (anlage_id, zeit_ns),
+            )
         for raum, temperatur in raumwerte.items():
             self._verbindung.execute(
                 "INSERT INTO raum_messwert "
-                "(anlage_id, zeit_ns, raum_name, raum_c, soll_c) VALUES (?, ?, ?, ?, ?)",
+                "(anlage_id, zeit_ns, raum_name, raum_c, soll_c) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(anlage_id, zeit_ns, raum_name) DO UPDATE SET "
+                "raum_c = excluded.raum_c, soll_c = excluded.soll_c",
                 (
                     anlage_id,
                     zeit_ns,
@@ -310,6 +347,10 @@ class SQLiteSpeicher:
         df.index = pd.to_datetime([zeit_ns for zeit_ns, *_ in zeilen], unit="ns", utc=True)
         return df
 
+    def lese_raeume(self, von: datetime, bis: datetime) -> pd.DataFrame:
+        """Liest Raumwerte wie ``lese_raum_messwerte`` im Zeitraum ``[von, bis)``."""
+        return self.lese_raum_messwerte(von, bis)
+
     def speichern_stoerung(self, stoerung: Stoerung) -> None:
         """Speichert oder aktualisiert einen unveränderten Störungseintrag."""
         with self._verbindung:
@@ -326,6 +367,10 @@ class SQLiteSpeicher:
                 ),
                 "beginn_ns, ende_ns, fehlercode, beschreibung_roh, quelle",
             )
+
+    def speichere_stoerung(self, ereignis: Stoerung) -> None:
+        """Kompatible Kurzform zum Speichern einer Störung."""
+        self.speichern_stoerung(ereignis)
 
     def lese_stoerungen(self, von: datetime, bis: datetime) -> list[Stoerung]:
         """Liest Störungen anhand ihres Beginns im halboffenen Zeitraum."""
@@ -363,6 +408,10 @@ class SQLiteSpeicher:
                 ),
                 "zeit_ns, komponente, massnahme, bestaetigter_fehler, quelle",
             )
+
+    def speichere_wartung(self, ereignis: WartungReparatur) -> None:
+        """Kompatible Kurzform zum Speichern einer Wartung oder Reparatur."""
+        self.speichern_wartung_reparatur(ereignis)
 
     def lese_wartung_reparaturen(
         self, von: datetime, bis: datetime
