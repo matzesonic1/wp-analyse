@@ -46,6 +46,25 @@ Home-Assistant-App keine direkt installierbare Python-Anwendung auf dem HA-OS-Ho
 - Das Streamlit-Dashboard ist eine separate Anwendung. Derzeit ist es nicht als
   Home-Assistant-App oder über eine Home-Assistant-Seitenleiste eingebunden.
 
+## Logs und Logstufe
+
+Bei der Supervisor-App sind die Laufzeitmeldungen in der App-Ansicht unter **Einstellungen
+→ Apps → WP-Analyse → Protokoll** zu finden. Der Supervisor sammelt die Container-Ausgabe;
+die App schreibt keine separate Logdatei. Beim eigenständigen CLI-Betrieb erscheinen die
+Meldungen im Ausgabekanal des gestarteten Prozesses beziehungsweise im Log des dafür
+verwendeten Prozess-Managers.
+
+`INFO` ist die Standardstufe; für gezielte Fehlersuche kann `DEBUG` gewählt werden.
+Die gemeinsame Konfiguration schreibt nach `stdout` und unterdrückt Zugangsdaten sowie
+unsichere Fehlerdetails und Tracebacks. Beim eigenständigen Betrieb wird die Stufe über
+`WPANALYSE_LOG_LEVEL` gesetzt, in der Supervisor-App über die Option **Log-Stufe**.
+
+Beim eigenständigen Start aus VS Code erscheinen die Logs im integrierten Terminal,
+sofern der Prozess dort gestartet wird. Für den Debugger kann in `.vscode/launch.json`
+`"console": "integratedTerminal"` und unter `"env"` beispielsweise
+`"WPANALYSE_LOG_LEVEL": "DEBUG"` gesetzt werden. Zugangsdaten sollten nicht in eine
+eingecheckte Launch-Konfiguration geschrieben werden.
+
 Die Raspberry-Pi-Unterstützung ist auf 64-Bit-Home-Assistant-OS (`aarch64`)
 ausgelegt. Zusammen mit `amd64` sind dies die in der App-Metadatei und im
 Build-Workflow eingetragenen Architekturen. `armv7`/32-Bit wird ausdrücklich
@@ -105,6 +124,26 @@ Die verfügbaren Entity-Variablen stehen in `.env.example`. `--einmal` führt nu
 eine Abfrage aus. Das Pollingintervall wird zum Schutz des Reglers mindestens auf
 60 Sekunden begrenzt. Netzwerkfehler lösen begrenzte Wiederholungen mit
 exponentiellem Backoff aus; fehlgeschlagene Messungen werden nicht ergänzt.
+
+### Logs und Log-Stufe
+
+Der Prozess schreibt Logs nach `stdout`. Standardmäßig gilt `INFO`; für zusätzliche
+Diagnosen wird `WPANALYSE_LOG_LEVEL=DEBUG` in der Prozessumgebung gesetzt, zum Beispiel:
+
+```bash
+WPANALYSE_LOG_LEVEL=DEBUG python -m wpanalyse.ha_monitor --intervall 60 --db data/wp.sqlite
+```
+
+Bei einem eigenständigen Dienst muss die Variable in dessen Dienst- oder
+Container-Umgebung gesetzt werden. Im Home-Assistant-App-Betrieb sind die
+Container-Ausgaben unter **Einstellungen → Apps → WP-Analyse → Protokolle** (App-Logs)
+einsehbar. Die Auswahl der Log-Stufe in der Supervisor-App wird vom App-Einstieg an
+`WPANALYSE_LOG_LEVEL` weitergegeben.
+
+Logs enthalten keine Zugangsdaten wie `HA_TOKEN`. Fehlermeldungen aus externen
+Systemen werden auf eine sichere Zusammenfassung begrenzt; ungeprüfte Fehlertexte
+und Tracebacks werden nicht ausgegeben. Die Log-Regeln und der aktuelle
+Implementierungsstand sind in der [Architektur](architektur.md#logging) festgehalten.
 
 ### Betrieb auf demselben Raspberry Pi mit Home Assistant OS
 
