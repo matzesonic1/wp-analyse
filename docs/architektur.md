@@ -41,6 +41,113 @@ Die Statusangaben beziehen sich auf Code im Repository und die unten aufgeführt
 Live-Verifikation, nicht auf einen validierten Dauerbetrieb. Tests mit Fakes belegen
 keine reale Verbindung zum Regler oder zu Home Assistant.
 
+## Konzept: Raumtemperaturen und Heizungssteuerung einbinden
+
+### Empfohlener Datenweg
+
+Die Raumtemperatur-Sensoren und der Heizungsregler werden nicht direkt aus der
+eWeLink-/Sonoff-Cloud abgefragt. Sonoff-Geräte und der Kellerregler werden zunächst
+lokal als Home-Assistant-Entitäten eingebunden. WP-Analyse übernimmt dann ausschließlich
+Home-Assistant-Zustände über die bestehende REST-API.
+
+Dieser Weg passt zum vorhandenen `NovelanLadv9Adapter`: Die Herstellerlogik der
+Wärmepumpe und die Home-Assistant-Feldzuordnung bleiben voneinander getrennt. Für
+Raum- und Reglerdaten wird ein zusätzlicher Home-Assistant-Adapter beziehungsweise
+eine gemeinsame HA-Zustandsbasis benötigt. Beide Implementierungen müssen
+`DatenAdapter` verwenden und müssen keine Steuerbefehle senden.
+
+### Datenvertrag
+
+Jede Quelle liefert einen UTC-Index und die Projektfeldnamen. Die ersten Räume sind:
+
+| Logischer Raum | Projektfeld | Zusätzliche Metadaten |
+|---|---|---|
+| Küche | `raum_kueche_c` | Fläche in m², Solltemperatur |
+| Hobbyraum | `raum_hobbyraum_c` | Fläche in m², Solltemperatur |
+| Schlafzimmer | `raum_schlafzimmer_c` | Fläche in m², Solltemperatur |
+
+Der Keller wird nicht als normaler Wohnraum gewertet, sondern mit klar benannten
+Feldern für den Reglerzustand modelliert, zum Beispiel Soll-/Isttemperatur,
+Betriebsprogramm, Ventil-/Stellungsstatus und Datenverfügbarkeit. Die genaue Benennung
+ist erst nach der Live-Inventur der Home-Assistant-Entitäten festzulegen. Steuerbare
+Entitäten dürfen zunächst nur lesend verwendet werden.
+
+Die Raumtemperatur wird weiterhin in `raum_messwert` gespeichert. Ergänzende Raum-
+und Gebäudemetadaten werden nicht als dynamische Messwertspalten gespeichert:
+
+- `raum_name`
+- `raum_flaeche_m2`
+- `raum_soll_c`
+- optional `heizzone`
+- optional `home_assistant_entity_id` in der lokalen Konfiguration
+
+`raum_soll_c` kann über Zeiträume variieren und gehört deshalb in den
+Zuordnungs-/Sollwertkontext der Messreihe. `raum_flaeche_m2` ist stabile Raum-
+metadateninformation und darf nicht bei jeder Messung dupliziert werden.
+
+### Zeit- und Datenqualität
+
+WP-Daten, Raumdaten und Reglerdaten können unterschiedliche Abtastraten haben.
+Daher wird keine Gleichzeitigkeit durch identische Zeitstempel erzwungen:
+
+1. Jede Quelle speichert nur gemeldete Werte mit ihrem UTC-Zeitstempel.
+2. Für gemeinsame Auswertungen wird ein konfigurierbares Zeitraster, zunächst
+   15 Minuten, verwendet.
+3. Fehlende Werte werden nicht auf 0 gesetzt und kein unbekannter Zustand wird als
+   „aus“ interpretiert.
+4. Nur innerhalb einer konfigurierten Maximaldauer wird der letzte bekannte Wert
+   zeitlich fortgeschrieben. Sensorlücken bleiben als Datenqualitätsbefund sichtbar.
+5. Raumtemperatur, Sollwert und WP-Betriebszustand erhalten gemeinsam nur dann eine
+   gemeinsame Kennzahl, wenn beide Seiten für das jeweilige Intervall ausreichend
+   abgedeckt sind.
+
+Die bestehende Grenze `max_datenluecke_min` wird für die Abtastregel verwendet,
+muss aber gegebenenfalls je Datenquelle ergänzt werden. Schwellwerte bleiben in
+`config.py`.
+
+### Analyse in Stufen
+
+Die erste Stufe bildet nur belastbare Einzelkennzahlen:
+
+- Raumwärme und Komfort je Raum: Mitteltemperatur, Zeit unter Soll, Dauer einzelner
+  Untertemperaturphasen und kritische Mindesttemperatur.
+- Kellerregler: Soll-Ist-Abweichung, Betriebsprogramm und verifizierte Datenabdeckung.
+- WP: elektrische Leistung, Verdichterzustand, Laufzeiten und Außentemperatur.
+- Gebäude-/Raumvergleich: Gewichtete Durchschnittstemperatur und
+  `leistung_w / raum_flaeche_m2` beziehungsweise `energie_kwh / raum_flaeche_m2`
+  nur bei bestätigten Energiegrenzen.
+
+Die zweite Stufe verknüpft die Zeitreihen:
+
+- Welche Räume bleiben bei gleicher Außentemperatur kälter?
+- Wie verändert sich die WP-Leistung bei Raumisttemperatur und Soll-Ist-Abweichung?
+- Entspricht die nachgefragte Heizleistung dem Verlauf der Raumtemperaturen?
+- Welche Räume oder Zonen benötigen einen Abgleich, wenn sie bei vergleichbarer
+  Solltemperatur deutlich weniger Wärme aufnehmen?
+
+Die erste Auswertung darf keine kausale Aussage „Wärmepumpe zu klein“ oder
+„Raum braucht hydraulischen Abgleich“ aus einzelnen Messwerten ableiten. Solche
+Hinweise benötigen mindestens Außentemperatur, einen längeren Zeitraum und eine
+definierte Datenabdeckung.
+
+### Erste Umsetzungsschritte
+
+1. **Bestandsaufnahme:** Entity-IDs, Einheiten, Zeitstempel, Verfügbarkeit,
+   Soll-/Istwerte und der tatsächliche Modus des Kellerreglers in Home Assistant
+   inventarisieren. Das ist eine Live-Prüfung, kein automatisierter Produktivtest.
+2. **Gemeinsames HA-Mapping:** Raum- und Reglerentitäten über Konfiguration auf
+   Projektfelder abbilden. Kein Secret oder keine feste LAN-Adresse in den Code.
+3. **Raummetadaten:** Küche, Hobbyraum und Schlafzimmer mit Fläche und Sollwert
+   konfigurieren; Keller als separate Regler-/Zonendaten führen.
+4. **Datenqualität:** UTC-Normalisierung, Quellabdeckung, Lücken und
+   unbekannte/veraltete Zustände vor der Verknüpfung prüfen.
+5. **Verknüpfte Kennzahlen:** Nur reine DataFrame-Funktionen für Raumkomfort,
+   gewichtete Raumkennzahlen und WP-Raum-Beziehungen ergänzen.
+6. **Dashboard:** getrennte Darstellungen für WP-Zeitreihe, Raumtemperaturen,
+   Sollwerte, Kellerregler und flächenbezogene Kennzahlen bereitstellen.
+7. **Validierung:** synthetische Räume und Zeitraster, mehrere Flächen, fehlende
+   Werte, unbekannte Sensorzustände und große Datenlücken testen.
+
 ## Streamlit-Dashboard
 
 Das Dashboard (`src/wpanalyse/dashboard.py`) zeigt im Hauptbereich zuerst die aktuellen
